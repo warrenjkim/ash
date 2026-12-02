@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+# ash <command>
+#
+#   open <client> <session>   <prefix> C-j: open a view on the top-ranked agent.
+#                             Does nothing inside a view.
+#   move <view> <+1|-1>       C-n/C-p in a view: show the next/previous agent
+#   dismiss <view>            C-x in a view: mark the agent on show as seen,
+#                             move on
+#   jump <view>               C-o in a view: close it and go to the real pane,
+#                             remembering where the client was
+#   back <client>             <prefix> C-o: return to where the last jump left
+#   sidebar <view>            draw the vertical sidebar for a view
+#   close <view>              the popup exited: restore and clean up
+#   seen <pane> <session>     a pane gained focus: a "done" turn there was seen
+#   refresh                   find agents by process, rebuild the summary
+
+DIR=$(cd "$(dirname "$0")/.." && pwd)
+. "$DIR/lib/agents.sh"
+. "$DIR/lib/back.sh"
+. "$DIR/lib/view.sh"
+
+# open <client> <view> <pane>
+open_view() {
+  local client=$1
+  local view=$2
+  local pane=$3
+  local ui=$ASH_UI${view#"$ASH_VIEW"}
+  local sock=$(tmux display -p '#{socket_path}')
+
+  tmux new-session -d -s "$view" 'sleep 86400'
+  tmux set -t "$view" status off \; set -t "$view" prefix None \; set -t "$view" @ash_client "$client"
+  ash_view_show "$view" "$pane"
+
+  local side=$(tmux new-session -d -x 100 -y 30 -P -F '#{pane_id}' -s "$ui" "'$DIR/bin/ash' sidebar '$view'")
+  tmux set -t "$ui" status off \; set -t "$ui" key-table ash
+  local main=$(tmux split-window -h -l 68% -P -F '#{pane_id}' -t "$side" \
+    "env -u TMUX tmux -S '$sock' attach -t '=$view'; tmux -S '$sock' kill-session -t '=$ui' 2> /dev/null")
+  tmux select-pane -t "$main"
+
+  tmux display-popup -c "$client" -E -w 85% -h 85% \
+    "env -u TMUX tmux -S '$sock' attach -t '=$ui'; '$DIR/bin/ash' close '$view'"
+}
+
+case $1 in
+  open)
+    client=$2
+    session=$3
+    case $session in "$ASH_VIEW"*) exit 0 ;; esac
+
+    ash_discover
+    ash_refresh
+    agents=$(ash_agents | cut -f1)
+    if [ -z "$agents" ]; then
+      tmux display -c "$client" "no agents"
+      exit 0
+    fi
+
+    view=$ASH_VIEW$(ash_client "$client" '#{client_pid}')
+    tmux has -t "=$view" 2> /dev/null && exit 0
+    open_view "$client" "$view" "$(head -1 <<< "$agents")"
+    ;;
+  move)
+    view=$(ash_view_of "$2")
+    cur=$(tmux show -t "$view" -qv @ash_pane)
+    # shellcheck disable=SC2207 # pane ids never contain spaces
+    agents=($(ash_agents | cut -f1))
+    i=0
+    while [ "$i" -lt "${#agents[@]}" ] && [ "${agents[$i]}" != "$cur" ]; do i=$((i + 1)); done
+    i=$((i + $3))
+    [ "$i" -lt 0 ] && i=0
+    [ "$i" -ge "${#agents[@]}" ] && i=$((${#agents[@]} - 1))
+    if [ "$i" -ge 0 ] && [ "${agents[$i]}" != "$cur" ]; then
+      ash_view_show "$view" "${agents[$i]}"
+      ash_view_status "$view"
+    fi
+    ;;
+  dismiss)
+    view=$(ash_view_of "$2")
+    ash_update "$(tmux show -t "$view" -qv @ash_pane)" idle
+    ;;
+  jump)
+    view=$(ash_view_of "$2")
+    pane=$(tmux show -t "$view" -qv @ash_pane)
+    client=$(tmux show -t "$view" -qv @ash_client)
+    # Close the view first, so its linked window can't be the target.
+    ash_view_close "$view"
+    ash_goto "$client" "$pane"
+    ;;
+  back)
+    client=$2
+    pane=$(ash_back_pop "$client")
+    if [ -n "$pane" ]; then
+      tmux switch-client -c "$client" -t "$pane"
+    else
+      tmux display -c "$client" "nothing to go back to"
+    fi
+    ;;
+  sidebar)
+    view=$2
+    tmux set -t "$view" @ash_sidebar_pid "$$" 2> /dev/null
+    spid=""
+    trap ':' USR1 WINCH
+    trap 'disown "$spid" 2> /dev/null; kill "$spid" 2> /dev/null; exit 0' EXIT HUP TERM
+    while tmux has -t "=$view" 2> /dev/null; do
+      ash_sidebar_render "$view"
+      sleep 86400 &
+      spid=$!
+      wait "$spid"
+      disown "$spid" 2> /dev/null
+      kill "$spid" 2> /dev/null
+    done
+    ;;
+  close)
+    view=$2
+    ui=$ASH_UI${view#"$ASH_VIEW"}
+    tmux has -t "=$view" 2> /dev/null || tmux has -t "=$ui" 2> /dev/null || exit 0
+    ash_view_close "$view"
+    ;;
+  seen)
+    # Looking at an agent through a view isn't addressing it.
+    case $3 in "$ASH_VIEW"*) exit 0 ;; esac
+    [ "$(tmux display -p -t "$2" '#{@agent_state}')" = "done" ] || exit 0
+    ash_update "$2" idle
+    ;;
+  refresh)
+    ash_discover
+    ash_refresh
+    ;;
+  *)
+    sed -n '2,15s/^# \{0,1\}//p' "$0" >&2
+    exit 2
+    ;;
+esac
+
+# tmux shows a failed run-shell over the pane and eats the next key with it.
+exit 0

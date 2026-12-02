@@ -1,0 +1,12 @@
+# Antigravity CLI (agy) hook event -> ash state.
+#
+# Wire each event in ~/.gemini/config/hooks.json as
+#   "command": "~/.config/tmux/ash/bin/ash-event agy <Event>"
+# color is the agent's brand color in the status bar.
+color=#537fc4
+# process is the program name, to find sessions that haven't fired a hook yet.
+process=agy
+SessionStart=idle
+PreInvocation=working
+PostToolUse=working
+Stop=done

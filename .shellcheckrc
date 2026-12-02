@@ -1,0 +1,2 @@
+# Dynamic $DIR/lib/... sources and local x=$(...) style.
+disable=SC1091,SC2155

@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# ash-event <agent> <event>
+#
+# Maps the agent's event to an ash state using adapters/<agent>.
+#
+# Always exits 0 and prints nothing.
+
+DIR=$(cd "$(dirname "$0")/.." && pwd)
+. "$DIR/lib/agents.sh"
+. "$DIR/lib/view.sh"
+
+# Agents (verified: claude, agy) pass JSON event payloads on stdin and close
+# it; drain stdin so hooks never block on a full pipe.
+[ -t 0 ] || cat > /dev/null
+
+agent=$1
+event=$2
+adapter=$DIR/adapters/$agent
+
+[ -n "$TMUX" ] && [ -n "$TMUX_PANE" ] || exit 0
+[[ $agent =~ ^[a-z0-9_-]+$ && $event =~ ^[A-Za-z0-9_]+$ ]] || exit 0
+[ -f "$adapter" ] || exit 0
+
+# shellcheck disable=SC1090
+state=$(. "$adapter" && printf '%s' "${!event}")
+case $state in
+  idle | working | waiting | done | gone) ;;
+  *) exit 0 ;;
+esac
+
+{
+  ash_update "$TMUX_PANE" "$state" "$agent"
+} > /dev/null 2>&1
+
+exit 0

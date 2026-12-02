@@ -1,0 +1,17 @@
+# Claude Code hook event -> ash state.
+#
+# Wire each event in ~/.claude/settings.json as
+#   "command": "~/.config/tmux/ash/bin/ash-event claude <Event>"
+# with Notification limited to "matcher": "permission_prompt".
+# color is the agent's brand color in the status bar.
+color=#d97757
+# process is the program name, to find sessions that haven't fired a hook yet.
+# Background sessions (claude --bg, claude attach) run their hooks outside
+# tmux, so their panes are only found this way and always show as idle.
+process=claude
+SessionStart=idle
+UserPromptSubmit=working
+PostToolUse=working
+Notification=waiting
+Stop=done
+SessionEnd=gone
